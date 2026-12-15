@@ -1,0 +1,665 @@
+:root {
+  --chrome: #0b0d11;
+  --bg: #12151b;
+  --fg: #d7dce5;
+  --muted: #7b8494;
+  --border: #232832;
+  --accent: #8ddb8c;
+  --selection: #2a4234;
+  --ui-font: -apple-system, BlinkMacSystemFont, sans-serif;
+  --ui-size: 12.5px;
+  --tab-h: 40px;
+  --inactive: 0.72;
+  --win-pad: 12px;
+  --gap: 12px;
+  --pad-x: 18px;
+  --pad-y: 18px;
+  --radius: 10px;
+  --sb: 4px;
+
+  /* Radius scale. Everything derives from --radius so one setting keeps the
+     whole UI in proportion; small parts are capped so they never turn into blobs.
+     Pills (switches, scrollbar thumbs) stay fully round by design. */
+  --r-l: var(--radius); /* surfaces: panes, panels */
+  --r-m: min(calc(var(--radius) * 0.6), 8px); /* controls: tabs, buttons, inputs */
+  --r-s: min(calc(var(--radius) * 0.4), 4px); /* parts of controls: close button, swatch */
+
+  /* Layers, bottom to top. Panes isolate their own stacking, so nothing
+     inside a terminal (xterm uses z-indexes up to 11) can rise above these. */
+  --z-workspace: 0;
+  --z-chrome: 10;
+  --z-overlay: 100;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--chrome);
+  color: var(--fg);
+  font: var(--ui-size) / 1.4 var(--ui-font);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+#app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+/* ---- tab bar ---- */
+
+#tabbar {
+  flex: none;
+  height: var(--tab-h);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 var(--win-pad);
+  /* Same colour as the focused terminal, so bar and pane read as one surface. */
+  background: var(--bg);
+  position: relative;
+  z-index: var(--z-chrome);
+}
+
+body.mac #tabbar {
+  padding-left: 86px;
+}
+
+/* macOS hides its own window buttons in full screen; these stand in for them
+   at the same position and size. */
+#win-buttons {
+  display: none;
+  position: absolute;
+  left: 14px;
+  top: 0;
+  bottom: 0;
+  align-items: center;
+  gap: 9px;
+}
+
+body.mac.fullscreen #win-buttons {
+  display: flex;
+}
+
+#win-buttons button {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 50%;
+  border: 0.5px solid rgb(0 0 0 / 0.14);
+  cursor: default;
+}
+
+#win-close {
+  background: #ff5f57;
+}
+
+#win-zoom {
+  background: #28c840;
+}
+
+#win-min {
+  background: color-mix(in srgb, var(--fg) 18%, transparent);
+}
+
+#win-buttons button:not(:disabled):active {
+  filter: brightness(0.8);
+}
+
+/* Tabs are shown as a row of dots in the middle of the bar, like the page
+   dots of a slider; with a single tab there is nothing to show. */
+#tabs {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  max-width: 50%;
+  overflow: hidden;
+}
+
+#tabs:has(.tab:only-child) {
+  display: none;
+}
+
+.spacer {
+  flex: 1;
+  align-self: stretch;
+  min-width: 24px;
+}
+
+/* The element is a generous hit target; the dot itself is drawn inside it. */
+.tab {
+  flex: none;
+  width: 20px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: default;
+}
+
+/* Every dot is filled and the same size; only the colour marks the active one. */
+.tab::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--muted), transparent 55%);
+  transition: background 0.12s;
+}
+
+.tab:hover::before {
+  background: var(--muted);
+}
+
+.tab.active::before {
+  background: var(--accent);
+}
+
+.tab-title,
+.tab-close {
+  display: none;
+}
+
+.icon-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  border-radius: var(--r-m);
+  cursor: default;
+}
+
+.icon-btn {
+  width: 28px;
+  height: 28px;
+}
+
+.icon-btn:hover {
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  color: var(--fg);
+}
+
+/* ---- panes ---- */
+
+#workspace {
+  flex: 1;
+  min-height: 0;
+  /* Panes run edge to edge; a line separates them from the bar above. */
+  border-top: 1px solid var(--border);
+  position: relative;
+  z-index: var(--z-workspace);
+  isolation: isolate;
+}
+
+.tab-view,
+.split,
+.cell {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.split {
+  display: flex;
+}
+
+.split.column {
+  flex-direction: column;
+}
+
+.cell {
+  display: flex;
+}
+
+/* Panes are separated by a single line, which is also the resize handle. */
+.divider {
+  flex: none;
+  position: relative;
+  background: var(--border);
+  transition: background 0.12s;
+}
+
+.split.row > .divider {
+  width: 1px;
+  cursor: col-resize;
+}
+
+.split.column > .divider {
+  height: 1px;
+  cursor: row-resize;
+}
+
+/* A wider invisible hit area so the line is easy to grab. */
+.divider::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  z-index: 2;
+}
+
+.divider:hover,
+.divider:active {
+  background: color-mix(in srgb, var(--border), var(--fg) 30%);
+}
+
+body.dragging .pane {
+  pointer-events: none;
+}
+
+body.dragging-row {
+  cursor: col-resize;
+}
+
+body.dragging-column {
+  cursor: row-resize;
+}
+
+.pane {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--pane-bg, var(--bg));
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* Pane header: title on the left, close on the right. */
+.pane-head {
+  flex: none;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  color: var(--muted);
+  font-size: calc(var(--ui-size) - 0.5px);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pane.focused .pane-head {
+  color: var(--fg);
+}
+
+.pane-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Working directory, dimmed, next to the close button. When it doesn't fit
+   it is cut at the start, so the current folder stays readable. */
+.pane-dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 65%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  color: var(--muted);
+}
+
+.pane-dir bdi {
+  direction: ltr;
+}
+
+/* No program title: the directory is the label, on the left. */
+.pane-head.no-title .pane-title {
+  display: none;
+}
+
+.pane-head.no-title .pane-dir {
+  flex: 1;
+  max-width: none;
+  text-align: left;
+  color: inherit;
+}
+
+.pane-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  border-radius: var(--r-s);
+  cursor: default;
+  opacity: 0;
+}
+
+.pane:hover .pane-close,
+.pane.focused .pane-close {
+  opacity: 1;
+}
+
+.pane-close:hover {
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  color: var(--fg);
+}
+
+.pane-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  padding: var(--pad-y) var(--pad-x);
+  /* The scrollbar's reserved column counts toward the right padding,
+     so text sits the same distance from both edges. */
+  padding-right: max(0px, calc(var(--pad-x) - var(--sb)));
+}
+
+.pane-term {
+  width: 100%;
+  height: 100%;
+  transition: opacity 0.12s;
+}
+
+/* The focused pane is told apart by its background, set per pane from
+   main.ts since the terminal paints its own: it keeps the theme background
+   and the other panes step back (darker in dark themes, tinted in light). */
+.multi .pane:not(.focused) .pane-term {
+  opacity: var(--inactive);
+}
+
+.xterm {
+  cursor: text;
+  /* Terminal text keeps the system's fuller smoothing; the UI above uses the lighter one. */
+  -webkit-font-smoothing: subpixel-antialiased;
+  font-variant-ligatures: var(--term-ligatures, none);
+}
+
+/* ---- terminal scrollbar: a thin pill at the pane's edge ---- */
+
+.pane .xterm .xterm-scrollable-element > .scrollbar.vertical {
+  /* Move it out of the text column, to 2px from the pane border. */
+  translate: max(0px, calc(var(--pad-x) - var(--sb) - 2px)) 0;
+}
+
+/* Wider invisible grab area; the visible thumb stays thin. */
+.pane .xterm .xterm-scrollable-element > .scrollbar.vertical::before {
+  content: "";
+  position: absolute;
+  inset: 0 -2px 0 -8px;
+}
+
+.pane .xterm .xterm-scrollable-element > .scrollbar > .slider {
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--fg) 28%, transparent) !important;
+  transition: background 0.12s;
+}
+
+.pane .xterm .xterm-scrollable-element > .scrollbar:hover > .slider,
+.pane .xterm .xterm-scrollable-element > .scrollbar > .slider.active {
+  background: color-mix(in srgb, var(--fg) 50%, transparent) !important;
+}
+
+.pane .xterm .xterm-scrollable-element > .shadow {
+  display: none !important;
+}
+
+.search {
+  position: absolute;
+  top: 42px;
+  right: 8px;
+  z-index: 20; /* above xterm's own layers, inside this pane only */
+}
+
+.search input {
+  background: color-mix(in srgb, var(--bg) 88%, var(--fg));
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
+}
+
+.search input {
+  width: 220px;
+}
+
+/* ---- settings ---- */
+
+#settings {
+  position: absolute;
+  top: var(--tab-h);
+  right: var(--win-pad);
+  bottom: var(--win-pad);
+  width: 350px;
+  z-index: var(--z-overlay);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--bg) 92%, var(--fg));
+  border: 1px solid var(--border);
+  border-radius: var(--r-l);
+  box-shadow: 0 18px 50px rgb(0 0 0 / 0.4);
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 15px 12px 24px;
+}
+
+.settings-head h2 {
+  margin: 0;
+  font-size: 1.1em;
+  font-weight: 600;
+}
+
+.settings-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 24px 24px;
+  scrollbar-gutter: stable;
+}
+
+/* 4px thumb inside an 8px track, matching the terminal scrollbar. */
+.settings-body::-webkit-scrollbar {
+  width: 8px;
+}
+
+.settings-body::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 6px 0 var(--r-l);
+}
+
+.settings-body::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--fg) 28%, transparent) content-box;
+}
+
+.settings-body::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--fg) 50%, transparent) content-box;
+}
+
+#settings h3 {
+  margin: 27px 0 12px;
+  font-size: 0.82em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 32px;
+}
+
+.field > span {
+  flex: none;
+}
+
+input,
+select {
+  font: inherit;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--r-m);
+  padding: 4px 8px;
+  outline: none;
+  min-width: 0;
+}
+
+input:focus,
+select:focus {
+  border-color: var(--accent);
+}
+
+.field input[type="text"] {
+  flex: 1;
+  max-width: 190px;
+}
+
+.field input[type="number"] {
+  width: 84px;
+}
+
+.field select {
+  max-width: 190px;
+}
+
+input[type="color"] {
+  width: 36px;
+  height: 24px;
+  padding: 3px;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.ansi-label {
+  display: block;
+  margin-top: 6px;
+}
+
+.ansi {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+
+.ansi input[type="color"] {
+  width: 100%;
+}
+
+input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+input[type="color"]::-webkit-color-swatch {
+  border: 0;
+  /* Concentric with the control: its radius minus the 3px inset. */
+  border-radius: max(0px, calc(var(--r-m) - 3px));
+}
+
+.switch {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  position: relative;
+  width: 30px;
+  height: 18px;
+  padding: 0;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--fg);
+  transition: translate 0.15s;
+}
+
+.switch:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.switch:checked::before {
+  translate: 12px 0;
+  background: var(--bg);
+}
+
+.text-btn {
+  margin-top: 12px;
+  font: inherit;
+  color: var(--accent);
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r-m);
+  padding: 5px 10px;
+}
+
+.text-btn:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.settings-foot {
+  margin-top: 33px;
+  padding-top: 21px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.settings-foot code {
+  font-size: 0.92em;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.settings-foot p {
+  margin: 9px 0 0;
+}
