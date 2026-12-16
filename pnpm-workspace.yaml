@@ -1,0 +1,6 @@
+# Record platform-specific packages (the Tauri CLI's native binary) for every
+# system the release workflow builds on, not only this machine.
+supportedArchitectures:
+  os: [current, darwin, linux, win32]
+  cpu: [current, x64, arm64]
+  libc: [current, glibc]
