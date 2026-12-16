@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
-    "mock": "vite --config dev/vite.mock.config.mjs"
+    "mock": "vite --config dev/vite.mock.config.mjs",
+    "test": "node dev/themes.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

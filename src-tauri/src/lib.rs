@@ -37,6 +37,26 @@ fn config_write(contents: String) -> Result<(), String> {
     fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
+/// Every `.json` file in the `themes` folder next to the config file, as
+/// (name, contents). The name is the file name without `.json`.
+#[tauri::command]
+fn themes_read() -> Result<Vec<(String, String)>, String> {
+    let Ok(entries) = fs::read_dir(config_file()?.with_file_name("themes")) else {
+        return Ok(Vec::new());
+    };
+    let mut themes: Vec<(String, String)> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")))
+        .filter_map(|path| {
+            let name = path.file_stem()?.to_string_lossy().into_owned();
+            Some((name, fs::read_to_string(&path).ok()?))
+        })
+        .collect();
+    themes.sort();
+    Ok(themes)
+}
+
 fn open_with_system(target: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut cmd = Command::new("open");
@@ -54,12 +74,6 @@ fn open_with_system(target: &str) -> Result<(), String> {
 #[tauri::command]
 fn config_open() -> Result<(), String> {
     open_with_system(&config_file()?.to_string_lossy())
-}
-
-/// The user's home folder, so the UI can show paths under it as `~`.
-#[tauri::command]
-fn home_dir() -> Option<String> {
-    dirs::home_dir().map(|p| p.to_string_lossy().into_owned())
 }
 
 /// Opens a link clicked in the terminal. Web and mail links go to their
@@ -149,6 +163,35 @@ fn snapshot_on_request(app: &tauri::App) {
     });
 }
 
+/// A transparent window loses macOS's rounded-corner clip, so its see-through
+/// background fills the square frame. Clip the content to the window's corners.
+#[cfg(target_os = "macos")]
+fn round_window_corners(app: &tauri::App) {
+    use objc2::{msg_send, runtime::AnyObject};
+    use objc2_app_kit::NSWindow;
+    use tauri::Manager;
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let Ok(ns) = window.ns_window() else {
+        return;
+    };
+    unsafe {
+        let ns: &NSWindow = &*(ns as *const NSWindow);
+        let Some(view) = ns.contentView() else {
+            return;
+        };
+        view.setWantsLayer(true);
+        let layer: *mut AnyObject = msg_send![&*view, layer];
+        if layer.is_null() {
+            return;
+        }
+        // Classic (pre-Liquid Glass) window corner radius; see Info.plist.
+        let _: () = msg_send![layer, setCornerRadius: 10.0f64];
+        let _: () = msg_send![layer, setMasksToBounds: true];
+    }
+}
+
 /// True when this run only exists to produce a window snapshot.
 #[tauri::command]
 fn snapshot_mode() -> bool {
@@ -183,6 +226,7 @@ pub fn run() {
                     .items(&[&app_menu, &edit, &window])
                     .build()?;
                 app.set_menu(menu)?;
+                round_window_corners(app);
                 snapshot_on_request(app);
             }
             #[cfg(not(target_os = "macos"))]
@@ -199,8 +243,8 @@ pub fn run() {
             config_read,
             config_write,
             config_open,
+            themes_read,
             open_url,
-            home_dir,
             snapshot_mode,
         ])
         .run(tauri::generate_context!())

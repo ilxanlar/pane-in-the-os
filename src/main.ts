@@ -3,9 +3,10 @@ import "./styles.css";
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Effect, EffectState, getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Config, DEFAULTS, loadConfig, reloadIfChanged, resolveColors, saveConfig } from "./config";
+import { homeDir } from "@tauri-apps/api/path";
+import { Config, DEFAULTS, loadConfig, loadThemeFiles, reloadIfChanged, resolveColors, saveConfig, windowAlpha } from "./config";
 import { Pane, PaneHost, SCROLLBAR_WIDTH } from "./pane";
 import { renderSettings } from "./settings";
 import type { Colors } from "./themes";
@@ -27,8 +28,6 @@ interface Tab {
   root: LayoutNode;
   active: Pane;
   el: HTMLDivElement;
-  button: HTMLDivElement;
-  label: HTMLSpanElement;
 }
 
 const isMac = navigator.userAgent.includes("Mac");
@@ -51,11 +50,6 @@ function toRgb(color: string): Rgb {
 
 function luminance([r, g, b]: Rgb): number {
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-}
-
-function mixRgb(a: Rgb, b: Rgb, t: number): string {
-  const hex = a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, "0"));
-  return `#${hex.join("")}`;
 }
 
 function panesOf(node: LayoutNode, out: Pane[] = []): Pane[] {
@@ -91,17 +85,38 @@ function equalize(node: LayoutNode, dir: Dir): number {
   return a + b;
 }
 
+/** Evens out every row and column in the tree. */
+function equalizeAll(node: LayoutNode) {
+  if (node instanceof Pane) return;
+  equalize(node, node.dir);
+  equalizeAll(node.a);
+  equalizeAll(node.b);
+}
+
+/** "/Users/me/x" → "~/x" when home is "/Users/me"; other paths unchanged. */
+function tildify(path: string, home: string): string {
+  if (!home || !path.startsWith(home)) return path;
+  const rest = path.slice(home.length);
+  return rest === "" || rest[0] === "/" || rest[0] === "\\" ? "~" + rest : path;
+}
+
 class App implements PaneHost {
   config: Config = structuredClone(DEFAULTS);
   colors: Colors = resolveColors(this.config);
   private dark = true;
-  private recessedBg = "";
 
   private tabs: Tab[] = [];
   private current: Tab | null = null;
-  private readonly tabsEl = $("tabs");
+  private readonly tabCount = $("tab-count");
+  private readonly paneTitle = $("pane-title");
+  private readonly paneCwd = $("pane-cwd");
+  private home = "";
+  private blur = false;
+  private blurTheme = "";
+  private readonly evenBtn = $("even-panes");
   private readonly workspace = $("workspace");
   private readonly settingsEl = $("settings");
+  private readonly helpEl = $("help");
 
   async start() {
     if (await invoke<boolean>("snapshot_mode").catch(() => false)) {
@@ -110,13 +125,15 @@ class App implements PaneHost {
       window.requestAnimationFrame = (cb) => window.setTimeout(() => cb(performance.now()), 16);
       window.cancelAnimationFrame = (id) => clearTimeout(id);
     }
-    this.config = await loadConfig();
+    let home: string | null;
+    [this.config, , home] = await Promise.all([loadConfig(), loadThemeFiles(), homeDir().catch(() => null)]);
+    this.home = home ?? "";
     this.applyConfig();
     document.body.classList.toggle("mac", isMac);
 
-    $("new-tab").onclick = () => this.newTab();
-    $("split-right").onclick = () => void this.split("row");
-    $("split-down").onclick = () => void this.split("column");
+    $("open-help").onclick = () => this.toggleHelp();
+    $("help-close").onclick = () => this.toggleHelp();
+    this.evenBtn.onclick = () => this.evenPanes();
     $("open-settings").onclick = () => this.toggleSettings();
 
     window.addEventListener("keydown", (e) => this.onKey(e), true);
@@ -132,10 +149,8 @@ class App implements PaneHost {
       }
     });
 
-    // In fullscreen macOS hides the traffic lights; our own stand-ins take over.
+    // macOS hides its window buttons in full screen, so the bar drops their space.
     const win = getCurrentWindow();
-    $("win-close").onclick = () => void win.close();
-    $("win-zoom").onclick = () => void win.setFullscreen(false);
     const syncFullscreen = async () =>
       document.body.classList.toggle("fullscreen", await win.isFullscreen().catch(() => false));
     void win.onResized(syncFullscreen);
@@ -167,28 +182,30 @@ class App implements PaneHost {
       "--ui-font": ui.fontFamily,
       "--ui-size": `${ui.fontSize}px`,
       "--inactive": String(ui.inactiveOpacity),
+      "--window-alpha": String(windowAlpha(this.config)),
       "--pad-x": `${spacing.paddingX}px`,
       "--pad-y": `${spacing.paddingY}px`,
       "--sb": `${SCROLLBAR_WIDTH}px`,
       "--term-ligatures": font.ligatures ? "normal" : "none",
     };
     for (const [k, v] of Object.entries(vars)) document.documentElement.style.setProperty(k, v);
-    const bg = toRgb(c.background);
-    const fg = toRgb(c.foreground);
-    this.dark = luminance(bg) < 0.5;
-    // Unfocused panes step back: a touch darker in dark themes, tinted in light ones.
-    this.recessedBg = this.dark ? mixRgb(bg, [0, 0, 0], 0.28) : mixRgb(bg, fg, 0.045);
+    this.dark = luminance(toRgb(c.background)) < 0.5;
     document.body.classList.toggle("light", !this.dark);
+    document.body.classList.toggle("see-through", windowAlpha(this.config) < 1);
+    // macOS's frosted glass; unlike a custom blur radius it follows the window's rounded corners.
+    const blur = isMac && windowAlpha(this.config) < 1 && ui.windowBlur === true;
+    const theme = this.dark ? "dark" : "light";
+    if (blur !== this.blur || theme !== this.blurTheme) {
+      this.blur = blur;
+      this.blurTheme = theme;
+      const win = getCurrentWindow();
+      // The material's tint follows the window's appearance, so match the theme.
+      void win.setTheme(theme).catch(() => {});
+      void win
+        .setEffects(blur ? { effects: [Effect.UnderWindowBackground], state: EffectState.Active, radius: 10 } : { effects: [] })
+        .catch(() => {});
+    }
     for (const pane of this.allPanes()) pane.applyConfig();
-  }
-
-  /**
-   * Colors for one pane. The focused pane keeps the theme background, the same
-   * as the window bar; the others get a recessed one.
-   */
-  colorsFor(pane: Pane): Colors {
-    const focused = this.tabOf(pane)?.active === pane;
-    return focused ? this.colors : { ...this.colors, background: this.recessedBg };
   }
 
   /** Applies an edit made in the app and writes it to disk. */
@@ -198,9 +215,9 @@ class App implements PaneHost {
   }
 
   private async reloadConfig() {
-    const next = await reloadIfChanged();
-    if (!next) return;
-    this.config = next;
+    const [next, themesChanged] = await Promise.all([reloadIfChanged(), loadThemeFiles()]);
+    if (!next && !themesChanged) return;
+    if (next) this.config = next;
     this.applyConfig();
     if (!this.settingsEl.hidden) this.showSettings();
   }
@@ -210,7 +227,16 @@ class App implements PaneHost {
     else this.hideSettings();
   }
 
+  /** Help and settings share the same spot, so only one is open at a time. */
+  private toggleHelp() {
+    const show = this.helpEl.hidden;
+    this.settingsEl.hidden = true;
+    this.helpEl.hidden = !show;
+    if (!show) this.current?.active.focus();
+  }
+
   private showSettings() {
+    this.helpEl.hidden = true;
     this.settingsEl.hidden = false;
     renderSettings(this.settingsEl, this, () => this.hideSettings());
   }
@@ -239,27 +265,10 @@ class App implements PaneHost {
 
   private newTab(cwd?: string) {
     const pane = new Pane(this, cwd ?? this.current?.active.cwd);
-    const button = div("tab");
-    const label = document.createElement("span");
-    label.className = "tab-title";
-    const close = document.createElement("button");
-    close.className = "tab-close";
-    close.title = "Close tab";
-    close.textContent = "✕";
-    button.append(label, close);
-
-    const tab: Tab = { root: pane, active: pane, el: div("tab-view"), button, label };
-    button.addEventListener("mousedown", (e) => {
-      if (e.button === 0 && e.target !== close) this.selectTab(tab);
-    });
-    button.addEventListener("auxclick", (e) => {
-      if (e.button === 1) this.closeTab(tab);
-    });
-    close.onclick = () => this.closeTab(tab);
+    const tab: Tab = { root: pane, active: pane, el: div("tab-view") };
 
     const at = this.current ? this.tabs.indexOf(this.current) + 1 : this.tabs.length;
     this.tabs.splice(at, 0, tab);
-    this.tabsEl.insertBefore(button, this.tabsEl.children[at] ?? null);
     this.workspace.append(tab.el);
     this.selectTab(tab);
     this.renderTab(tab);
@@ -267,11 +276,8 @@ class App implements PaneHost {
 
   private selectTab(tab: Tab) {
     this.current = tab;
-    for (const t of this.tabs) {
-      t.el.hidden = t !== tab;
-      t.button.classList.toggle("active", t === tab);
-    }
-    tab.button.scrollIntoView({ block: "nearest", inline: "nearest" });
+    for (const t of this.tabs) t.el.hidden = t !== tab;
+    this.syncBar();
     this.markFocus(tab);
     tab.active.fitNow();
     tab.active.focus();
@@ -288,7 +294,6 @@ class App implements PaneHost {
     if (i < 0) return;
     for (const pane of panesOf(tab.root)) pane.dispose();
     tab.el.remove();
-    tab.button.remove();
     this.tabs.splice(i, 1);
     if (this.tabs.length === 0) {
       this.current = null;
@@ -298,9 +303,26 @@ class App implements PaneHost {
     }
   }
 
-  private updateTabTitle(tab: Tab) {
-    tab.label.textContent = tab.active.title;
-    tab.button.title = tab.active.cwd ?? tab.active.title;
+  /** Bar state: "2/4" when there are several tabs, and the even-out button
+   *  when the current tab has several panes. */
+  private syncBar() {
+    const i = this.current ? this.tabs.indexOf(this.current) : -1;
+    this.tabCount.textContent = this.tabs.length > 1 ? `${i + 1}/${this.tabs.length}` : "";
+    this.evenBtn.hidden = !this.current || this.current.root instanceof Pane;
+    this.paneTitle.textContent = this.current?.active.title ?? "";
+    this.paneCwd.textContent = tildify(this.current?.active.cwd ?? "", this.home);
+  }
+
+  onPaneInfo(pane: Pane) {
+    if (pane === this.current?.active) this.syncBar();
+  }
+
+  private evenPanes() {
+    const tab = this.current;
+    if (!tab) return;
+    equalizeAll(tab.root);
+    this.renderTab(tab);
+    tab.active.focus();
   }
 
   // ---- panes --------------------------------------------------------------
@@ -355,13 +377,12 @@ class App implements PaneHost {
     tab.el.classList.toggle("multi", panes.length > 1);
     for (const pane of panes) pane.mount();
     this.markFocus(tab);
-    this.updateTabTitle(tab);
+    if (tab === this.current) this.syncBar();
   }
 
   private markFocus(tab: Tab) {
     for (const pane of panesOf(tab.root)) {
       pane.el.classList.toggle("focused", pane === tab.active);
-      pane.applyTheme();
     }
   }
 
@@ -431,21 +452,17 @@ class App implements PaneHost {
     if (!tab || tab.active === pane) return;
     tab.active = pane;
     this.markFocus(tab);
-    this.updateTabTitle(tab);
-  }
-
-  onPaneClose(pane: Pane) {
-    this.closePane(pane);
-  }
-
-  onPaneTitle(pane: Pane) {
-    const tab = this.tabOf(pane);
-    if (tab?.active === pane) this.updateTabTitle(tab);
+    if (tab === this.current) this.syncBar();
   }
 
   // ---- keyboard -----------------------------------------------------------
 
   private onKey(e: KeyboardEvent) {
+    if (e.key === "Escape" && !this.helpEl.hidden) {
+      this.toggleHelp();
+      e.preventDefault();
+      return;
+    }
     if (e.key === "Escape" && !this.settingsEl.hidden) {
       this.hideSettings();
       e.preventDefault();

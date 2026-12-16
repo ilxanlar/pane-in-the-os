@@ -56,6 +56,8 @@ function sections(cfg: Config): { title: string; fields: Field[] }[] {
         { kind: "number", label: "Pane padding, horizontal", path: "spacing.paddingX", min: 0, max: 48, step: 1 },
         { kind: "number", label: "Pane padding, vertical", path: "spacing.paddingY", min: 0, max: 48, step: 1 },
         { kind: "number", label: "Unfocused pane opacity", path: "ui.inactiveOpacity", min: 0.3, max: 1, step: 0.05 },
+        { kind: "number", label: "Window opacity", path: "ui.windowOpacity", min: 0.2, max: 1, step: 0.05 },
+        { kind: "toggle", label: "Window blur", path: "ui.windowBlur" },
       ],
     },
     {

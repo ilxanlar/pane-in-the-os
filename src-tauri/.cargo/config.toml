@@ -1,0 +1,6 @@
+# Link against the macOS 26 SDK. With the 27 SDK, macOS ignores
+# UIDesignRequiresCompatibility (Info.plist) and draws the larger Liquid Glass
+# window buttons; Warp is built the same way.
+# shortcut: fixed Command Line Tools path; update when Apple drops the 26 SDK or the key.
+[env]
+SDKROOT = "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"

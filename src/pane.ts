@@ -5,16 +5,15 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { ITheme, Terminal } from "@xterm/xterm";
-import type { Config } from "./config";
+import { windowAlpha, type Config } from "./config";
 import type { Colors } from "./themes";
 
 export interface PaneHost {
   config: Config;
   colors: Colors;
-  colorsFor(pane: Pane): Colors;
   onPaneFocus(pane: Pane): void;
-  onPaneTitle(pane: Pane): void;
-  onPaneClose(pane: Pane): void;
+  /** The pane's title or working directory changed. */
+  onPaneInfo(pane: Pane): void;
 }
 
 /** Width of the terminal scrollbar in px. xterm reserves this much on the right. */
@@ -22,23 +21,19 @@ export const SCROLLBAR_WIDTH = 4;
 
 const isMac = navigator.platform.toLowerCase().includes("mac");
 
-/** The user's home folder, shown as `~` in pane headers. Filled in shortly after start. */
-let home = "";
-const homeLoaded = invoke<string | null>("home_dir")
-  .then((dir) => void (home = dir ?? ""))
-  .catch(() => {});
 
 const ANSI_NAMES = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
 
-function xtermTheme(c: Colors): ITheme {
+function xtermTheme(c: Colors, seeThrough: boolean): ITheme {
   const t: Record<string, string> = {
-    background: c.background,
+    // See-through: #app paints the translucent background behind the terminal.
+    background: seeThrough ? "#00000000" : c.background,
     foreground: c.foreground,
     cursor: c.cursor,
     cursorAccent: c.background,
     selectionBackground: c.selection,
     // Setting a ruler width (below) would otherwise draw a line beside the scrollbar.
-    overviewRulerBorder: c.background,
+    overviewRulerBorder: seeThrough ? "#00000000" : c.background,
   };
   ANSI_NAMES.forEach((name, i) => {
     t[name] = c.ansi[i];
@@ -80,28 +75,26 @@ function termOptions(cfg: Config, colors: Colors) {
     cursorBlink: cfg.cursor.blink,
     scrollback: cfg.scrollback,
     macOptionIsMeta: cfg.optionIsMeta,
-    theme: xtermTheme(colors),
+    allowTransparency: windowAlpha(cfg) < 1,
+    theme: xtermTheme(colors, windowAlpha(cfg) < 1),
   };
 }
 
 export class Pane {
-  private bg = "";
   readonly el = document.createElement("div");
   readonly term: Terminal;
   /** Backend session id, or null before spawn and after exit. */
   id: number | null = null;
   cwd: string | undefined;
+  /** Title the shell set via OSC 0/2. */
+  title = "";
 
   private readonly termEl = document.createElement("div");
-  private readonly headEl = document.createElement("div");
-  private readonly titleEl = document.createElement("span");
-  private readonly dirEl = document.createElement("span");
   private readonly fit = new FitAddon();
   private readonly search = new SearchAddon();
   private readonly observer: ResizeObserver;
   private gl: WebglAddon | null = null;
   private searchBar: HTMLDivElement | null = null;
-  private oscTitle = "";
   private opened = false;
   private disposed = false;
   private fitFrame = 0;
@@ -114,31 +107,10 @@ export class Pane {
     this.cwd = startDir;
     this.el.className = "pane";
     this.termEl.className = "pane-term";
-    // Each pane is a small window: a header with its title and a close
-    // button, then the terminal.
-    const head = this.headEl;
-    head.className = "pane-head";
-    this.titleEl.className = "pane-title";
-    this.dirEl.className = "pane-dir";
-    this.dirEl.append(document.createElement("bdi"));
-    const close = document.createElement("button");
-    close.className = "pane-close";
-    close.title = "Close pane";
-    close.textContent = "✕";
-    close.addEventListener("mousedown", (e) => e.stopPropagation());
-    close.onclick = () => this.host.onPaneClose(this);
-    head.append(this.titleEl, this.dirEl, close);
-    // Clicking the header selects the pane without taking the caret out of it.
-    head.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      this.focus();
-    });
     const body = document.createElement("div");
     body.className = "pane-body";
     body.append(this.termEl);
-    this.el.append(head, body);
-    this.syncHeader();
-    void homeLoaded.then(() => this.syncHeader());
+    this.el.append(body);
 
     this.term = new Terminal({
       ...termOptions(host.config, host.colors),
@@ -165,13 +137,12 @@ export class Pane {
     this.term.attachCustomKeyEventHandler((e) => this.handleKey(e));
 
     this.term.onData((data) => this.send(data));
+    this.term.onTitleChange((title) => {
+      this.title = title;
+      this.host.onPaneInfo(this);
+    });
     this.term.onResize(({ cols, rows }) => {
       if (this.id !== null) invoke("pty_resize", { id: this.id, cols, rows }).catch(() => {});
-    });
-    this.term.onTitleChange((title) => {
-      this.oscTitle = title;
-      this.syncHeader();
-      this.host.onPaneTitle(this);
     });
 
     this.el.addEventListener("mousedown", () => this.host.onPaneFocus(this));
@@ -179,21 +150,6 @@ export class Pane {
 
     this.observer = new ResizeObserver(() => this.scheduleFit());
     this.observer.observe(this.termEl);
-  }
-
-  /** Header: the program's title on the left, the working directory on the right. */
-  private syncHeader() {
-    const dir = this.cwd ?? "";
-    const short = home && (dir === home || dir.startsWith(home + "/")) ? "~" + dir.slice(home.length) : dir;
-    // Many shells set a title like "user@host:~/folder". That only repeats the
-    // directory, so it is treated the same as having no title at all.
-    const repeats = dir !== "" && (this.oscTitle.includes(short) || this.oscTitle.includes(dir));
-    const title = repeats ? "" : this.oscTitle;
-    this.titleEl.textContent = title;
-    // With no title from a program there is only the directory to show.
-    this.headEl.classList.toggle("no-title", !title);
-    this.dirEl.firstElementChild!.textContent = short;
-    this.dirEl.title = dir;
   }
 
   /** Opens a clicked link. Needs Cmd (Ctrl elsewhere) held, so selecting text never opens one. */
@@ -229,12 +185,6 @@ export class Pane {
     const quote = (p: string) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
     this.term.paste(paths.map(quote).join(" ") + " ");
     this.focus();
-  }
-
-  get title(): string {
-    if (this.oscTitle) return this.oscTitle;
-    if (this.cwd) return this.cwd.split("/").filter(Boolean).pop() ?? "/";
-    return "shell";
   }
 
   /** Opens the terminal and starts its shell. Call once the element is in the page. */
@@ -344,8 +294,7 @@ export class Pane {
     const cwd = await invoke<string | null>("pty_cwd", { id: this.id }).catch(() => null);
     if (cwd && cwd !== this.cwd) {
       this.cwd = cwd;
-      this.syncHeader();
-      this.host.onPaneTitle(this);
+      this.host.onPaneInfo(this);
     }
     return this.cwd;
   }
@@ -365,20 +314,8 @@ export class Pane {
     }
   }
 
-  /** Re-reads this pane's colors; they depend on whether it is focused. */
-  applyTheme() {
-    const colors = this.host.colorsFor(this);
-    if (colors.background === this.bg) return;
-    this.bg = colors.background;
-    this.el.style.setProperty("--pane-bg", colors.background);
-    this.term.options.theme = xtermTheme(colors);
-  }
-
   applyConfig() {
-    const colors = this.host.colorsFor(this);
-    this.bg = colors.background;
-    this.el.style.setProperty("--pane-bg", colors.background);
-    Object.assign(this.term.options, termOptions(this.host.config, colors));
+    Object.assign(this.term.options, termOptions(this.host.config, this.host.colors));
     if (this.opened) this.syncRenderer();
     this.scheduleFit();
   }

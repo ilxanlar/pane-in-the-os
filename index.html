@@ -8,28 +8,74 @@
   <body>
     <div id="app">
       <header id="tabbar" data-tauri-drag-region>
-        <div id="win-buttons">
-          <button id="win-close" title="Close window"></button>
-          <button id="win-min" title="Minimize is unavailable in full screen" disabled></button>
-          <button id="win-zoom" title="Exit full screen"></button>
+        <div id="bar-info" data-tauri-drag-region>
+          <div id="tab-count" data-tauri-drag-region></div>
+          <div id="pane-title" data-tauri-drag-region></div>
+          <div id="pane-cwd" data-tauri-drag-region></div>
         </div>
-        <div id="tabs" data-tauri-drag-region></div>
         <div class="spacer" data-tauri-drag-region></div>
-        <button id="new-tab" class="icon-btn" title="New tab">
-          <svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>
+        <button id="even-panes" class="icon-btn" title="Even out panes" aria-label="Even out panes" hidden>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M6 3v10M10 3v10" stroke="currentColor" stroke-width="1.3"/></svg>
         </button>
-        <button id="split-right" class="icon-btn" title="Split right">
-          <svg viewBox="0 0 16 16" width="14" height="14"><rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M8 3v10" stroke="currentColor" stroke-width="1.3"/></svg>
+        <button id="open-help" class="icon-btn" title="Help" aria-label="Help">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M6.3 6.3a1.8 1.8 0 1 1 2.4 1.7c-.5.2-.7.6-.7 1.1v.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" fill="none"/><circle cx="8" cy="11.4" r=".8" fill="currentColor"/></svg>
         </button>
-        <button id="split-down" class="icon-btn" title="Split down">
-          <svg viewBox="0 0 16 16" width="14" height="14"><rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M2 8h12" stroke="currentColor" stroke-width="1.3"/></svg>
-        </button>
-        <button id="open-settings" class="icon-btn" title="Settings">
+        <button id="open-settings" class="icon-btn" title="Settings" aria-label="Settings">
           <svg viewBox="0 0 16 16" width="14" height="14"><path d="M2 4.5h6M12 4.5h2M2 11.5h2M8 11.5h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="10" cy="4.5" r="1.8" stroke="currentColor" stroke-width="1.3" fill="none"/><circle cx="6" cy="11.5" r="1.8" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>
         </button>
       </header>
       <main id="workspace"></main>
       <aside id="settings" hidden></aside>
+      <aside id="help" aria-label="Help" hidden>
+        <div class="settings-head">
+          <h2>Help</h2>
+          <button id="help-close" class="icon-btn" title="Close" aria-label="Close help">✕</button>
+        </div>
+        <div class="settings-body">
+          <h3>Keyboard</h3>
+          <div class="help-row mac-only"><span>New tab</span><kbd>⌘T</kbd></div>
+          <div class="help-row pc-only"><span>New tab</span><kbd>Ctrl+Shift+T</kbd></div>
+          <div class="help-row mac-only"><span>Close pane</span><kbd>⌘W</kbd></div>
+          <div class="help-row pc-only"><span>Close pane</span><kbd>Ctrl+Shift+W</kbd></div>
+          <div class="help-row mac-only"><span>Close tab</span><kbd>⇧⌘W</kbd></div>
+          <div class="help-row mac-only"><span>Split right</span><kbd>⌘D</kbd></div>
+          <div class="help-row pc-only"><span>Split right</span><kbd>Ctrl+Shift+D</kbd></div>
+          <div class="help-row mac-only"><span>Split down</span><kbd>⇧⌘D</kbd></div>
+          <div class="help-row pc-only"><span>Split down</span><kbd>Ctrl+Shift+E</kbd></div>
+          <div class="help-row mac-only"><span>Focus neighbouring pane</span><kbd>⌥⌘ arrow</kbd></div>
+          <div class="help-row pc-only"><span>Focus neighbouring pane</span><kbd>Ctrl+Shift+arrow</kbd></div>
+          <div class="help-row mac-only"><span>Next tab</span><kbd>⌘] or ⌃Tab</kbd></div>
+          <div class="help-row pc-only"><span>Next tab</span><kbd>Ctrl+Shift+] or Ctrl+Tab</kbd></div>
+          <div class="help-row mac-only"><span>Previous tab</span><kbd>⌘[ or ⌃⇧Tab</kbd></div>
+          <div class="help-row pc-only"><span>Previous tab</span><kbd>Ctrl+Shift+[ or Ctrl+Shift+Tab</kbd></div>
+          <div class="help-row mac-only"><span>Go to tab</span><kbd>⌘1 … ⌘9</kbd></div>
+          <div class="help-row pc-only"><span>Go to tab</span><kbd>Ctrl+Shift+1 … 9</kbd></div>
+          <div class="help-row mac-only"><span>Find</span><kbd>⌘F</kbd></div>
+          <div class="help-row pc-only"><span>Find</span><kbd>Ctrl+Shift+F</kbd></div>
+          <div class="help-row mac-only"><span>Clear</span><kbd>⌘K</kbd></div>
+          <div class="help-row pc-only"><span>Clear</span><kbd>Ctrl+Shift+K</kbd></div>
+          <div class="help-row mac-only"><span>Font size</span><kbd>⌘+ ⌘- ⌘0</kbd></div>
+          <div class="help-row pc-only"><span>Font size</span><kbd>Ctrl+Shift+Plus, Minus, 0</kbd></div>
+          <div class="help-row pc-only"><span>Copy</span><kbd>Ctrl+Shift+C</kbd></div>
+          <div class="help-row pc-only"><span>Paste</span><kbd>Ctrl+Shift+V</kbd></div>
+          <div class="help-row mac-only"><span>Select all</span><kbd>⌘A</kbd></div>
+          <div class="help-row mac-only"><span>Settings</span><kbd>⌘,</kbd></div>
+          <div class="help-row pc-only"><span>Settings</span><kbd>Ctrl+Shift+,</kbd></div>
+          <div class="help-row mac-only"><span>Open a link</span><kbd>⌘ click</kbd></div>
+          <div class="help-row pc-only"><span>Open a link</span><kbd>Ctrl click</kbd></div>
+          <div class="help-row mac-only"><span>Start / end of line</span><kbd>⌘← ⌘→</kbd></div>
+          <div class="help-row mac-only"><span>Delete line</span><kbd>⌘⌫</kbd></div>
+          <div class="help-row mac-only"><span>Move by word</span><kbd>⌥← ⌥→</kbd></div>
+          <div class="help-row mac-only"><span>Delete word</span><kbd>⌥⌫</kbd></div>
+          <div class="help-row mac-only"><span>New line without submitting</span><kbd>⇧Enter</kbd></div>
+          <div class="help-row pc-only"><span>New line without submitting</span><kbd>Shift+Enter</kbd></div>
+          <h3>Mouse</h3>
+          <p class="help-note">Drag the line between panes to resize them; double-click it to even out those two. The even-out button in the bar evens out every pane in the tab.</p>
+          <p class="help-note mac-only">⌘-click a link to open it. Web and mail links open in their app; file links are shown in Finder.</p>
+          <p class="help-note pc-only">Ctrl-click a link to open it. Web and mail links open in their app; file links open their folder.</p>
+          <p class="help-note">Drop files on the window to type their paths into the focused pane.</p>
+        </div>
+      </aside>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

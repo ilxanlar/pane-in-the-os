@@ -1,13 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
-import { Colors, DEFAULT_THEME, THEMES } from "./themes";
+import { Colors, DEFAULT_THEME, THEMES, completeTheme, parseTheme } from "./themes";
 
 export interface Config {
-  /** Name of a built-in theme or of an entry in `themes`. */
+  /** Name of a built-in theme, a theme file, or an entry in `themes`. */
   theme: string;
   /** Per-color overrides applied on top of the chosen theme. */
   colors: Partial<Colors>;
-  /** Your own themes, keyed by name. Each needs every field of a theme. */
-  themes: Record<string, Colors>;
+  /** Your own themes, keyed by name. Colours left out are worked out from the rest. */
+  themes: Record<string, Partial<Colors>>;
   font: {
     family: string;
     size: number;
@@ -28,6 +28,10 @@ export interface Config {
     fontSize: number;
     /** Opacity of panes that do not have focus, 0.3 to 1. */
     inactiveOpacity: number;
+    /** Opacity of the window background, 0.2 to 1. Text stays solid. */
+    windowOpacity: number;
+    /** Frosted-glass blur behind a see-through window. macOS only. */
+    windowBlur: boolean;
   };
   spacing: {
     /** Pane padding, left and right. */
@@ -63,7 +67,9 @@ export const DEFAULTS: Config = {
   ui: {
     fontFamily: "-apple-system, BlinkMacSystemFont, Inter, Segoe UI, sans-serif",
     fontSize: 12.5,
-    inactiveOpacity: 0.72,
+    inactiveOpacity: 0.5,
+    windowOpacity: 0.8,
+    windowBlur: true,
   },
   spacing: { paddingX: 18, paddingY: 18 },
   cursor: { style: "bar", blink: true },
@@ -111,14 +117,37 @@ export function parseConfig(text: string | null): Config {
   }
 }
 
+/** Themes from the files in the themes folder, by name. */
+let fileThemes: Record<string, Partial<Colors>> = {};
+let lastThemesText: string | null = null;
+
+/** Reads the themes folder. Returns true when its contents changed since the last read. */
+export async function loadThemeFiles(): Promise<boolean> {
+  const files = (await invoke<[string, string][] | null>("themes_read").catch(() => null)) ?? [];
+  const text = JSON.stringify(files);
+  if (text === lastThemesText) return false;
+  lastThemesText = text;
+  fileThemes = {};
+  for (const [name, body] of files) {
+    try {
+      fileThemes[name] = parseTheme(JSON.parse(body));
+    } catch {
+      console.warn(`theme file "${name}.json" is not valid JSON`);
+    }
+  }
+  return true;
+}
+
 export function themeNames(cfg: Config): string[] {
-  return [...new Set([...Object.keys(THEMES), ...Object.keys(cfg.themes)])];
+  return [...new Set([...Object.keys(THEMES), ...Object.keys(fileThemes), ...Object.keys(cfg.themes)])];
 }
 
 export function resolveColors(cfg: Config): Colors {
   const base = THEMES[DEFAULT_THEME];
-  const picked = cfg.themes[cfg.theme] ?? THEMES[cfg.theme] ?? base;
-  const c = { ...base, ...picked, ...cfg.colors };
+  // Order: themes in the config file, then theme files, then built-in themes.
+  const own = cfg.themes[cfg.theme] ? parseTheme(cfg.themes[cfg.theme]) : fileThemes[cfg.theme];
+  const picked = own ? completeTheme(own, base) : (THEMES[cfg.theme] ?? base);
+  const c = { ...picked, ...cfg.colors };
   if (!Array.isArray(c.ansi) || c.ansi.length < 16) c.ansi = base.ansi;
   return c;
 }
@@ -149,4 +178,10 @@ export function saveConfig(cfg: Config) {
     lastText = text;
     invoke("config_write", { contents: text }).catch((e) => console.error("config save failed", e));
   }, 250);
+}
+
+/** Window background opacity, kept in range whatever the config file says. */
+export function windowAlpha(cfg: Config): number {
+  const v = cfg.ui.windowOpacity;
+  return Number.isFinite(v) ? Math.min(1, Math.max(0.2, v)) : 1;
 }

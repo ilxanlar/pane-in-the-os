@@ -8,8 +8,8 @@
   --selection: #2a4234;
   --ui-font: -apple-system, BlinkMacSystemFont, sans-serif;
   --ui-size: 12.5px;
-  --tab-h: 40px;
-  --inactive: 0.72;
+  --tab-h: 34px;
+  --inactive: 0.5;
   --win-pad: 12px;
   --gap: 12px;
   --pad-x: 18px;
@@ -40,7 +40,7 @@ body {
   height: 100%;
   margin: 0;
   overflow: hidden;
-  background: var(--chrome);
+  background: transparent;
   color: var(--fg);
   font: var(--ui-size) / 1.4 var(--ui-font);
   -webkit-font-smoothing: antialiased;
@@ -53,7 +53,9 @@ body {
   display: none !important;
 }
 
+/* The only window background layer, so translucency never stacks. */
 #app {
+  background: color-mix(in srgb, var(--bg) calc(var(--window-alpha, 1) * 100%), transparent);
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -69,72 +71,61 @@ body {
   align-items: center;
   gap: 6px;
   padding: 0 var(--win-pad);
-  /* Same colour as the focused terminal, so bar and pane read as one surface. */
-  background: var(--bg);
+  /* No fill: #app's background shows, so bar and pane read as one surface. */
   position: relative;
   z-index: var(--z-chrome);
 }
 
-body.mac #tabbar {
-  padding-left: 86px;
+body.mac:not(.fullscreen) #tabbar {
+  padding-left: 80px;
 }
 
-/* macOS hides its own window buttons in full screen; these stand in for them
-   at the same position and size. */
-#win-buttons {
-  display: none;
-  position: absolute;
-  left: 14px;
-  top: 0;
-  bottom: 0;
-  align-items: center;
-  gap: 9px;
-}
-
-body.mac.fullscreen #win-buttons {
-  display: flex;
-}
-
-#win-buttons button {
-  width: 14px;
-  height: 14px;
-  padding: 0;
-  border-radius: 50%;
-  border: 0.5px solid rgb(0 0 0 / 0.14);
-  cursor: default;
-}
-
-#win-close {
-  background: #ff5f57;
-}
-
-#win-zoom {
-  background: #28c840;
-}
-
-#win-min {
-  background: color-mix(in srgb, var(--fg) 18%, transparent);
-}
-
-#win-buttons button:not(:disabled):active {
-  filter: brightness(0.8);
-}
-
-/* Tabs are shown as a row of dots in the middle of the bar, like the page
-   dots of a slider; with a single tab there is nothing to show. */
-#tabs {
+/* Tab count, title and folder, centred in the bar. The max width keeps it
+   clear of the window buttons on the left and icon buttons on the right. */
+#bar-info {
   position: absolute;
   left: 50%;
   top: 0;
   bottom: 0;
   translate: -50% 0;
+  max-width: calc(100% - 2 * 120px);
   display: flex;
   align-items: center;
-  max-width: 50%;
-  overflow: hidden;
+  gap: 6px;
 }
 
-#tabs:has(.tab:only-child) {
+/* "2/4": which tab out of how many. Empty with one tab. */
+#tab-count {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Focused pane's title and working directory, after the tab count. */
+#pane-title,
+#pane-cwd {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#pane-cwd {
+  color: var(--muted);
+}
+
+/* Separator before an item only when something visible precedes it. */
+#tab-count:not(:empty) ~ #pane-title::before,
+#tab-count:not(:empty) ~ #pane-cwd::before,
+#pane-title:not(:empty) + #pane-cwd::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--muted);
+}
+
+#tab-count:empty,
+#pane-title:empty,
+#pane-cwd:empty {
   display: none;
 }
 
@@ -142,42 +133,6 @@ body.mac.fullscreen #win-buttons {
   flex: 1;
   align-self: stretch;
   min-width: 24px;
-}
-
-/* The element is a generous hit target; the dot itself is drawn inside it. */
-.tab {
-  flex: none;
-  width: 20px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  background: none;
-  cursor: default;
-}
-
-/* Every dot is filled and the same size; only the colour marks the active one. */
-.tab::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--muted), transparent 55%);
-  transition: background 0.12s;
-}
-
-.tab:hover::before {
-  background: var(--muted);
-}
-
-.tab.active::before {
-  background: var(--accent);
-}
-
-.tab-title,
-.tab-close {
-  display: none;
 }
 
 .icon-btn {
@@ -194,8 +149,8 @@ body.mac.fullscreen #win-buttons {
 }
 
 .icon-btn {
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
 }
 
 .icon-btn:hover {
@@ -288,92 +243,8 @@ body.dragging-column {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--pane-bg, var(--bg));
   overflow: hidden;
   isolation: isolate;
-}
-
-/* Pane header: title on the left, close on the right. */
-.pane-head {
-  flex: none;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 4px 0 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
-  color: var(--muted);
-  font-size: calc(var(--ui-size) - 0.5px);
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.pane.focused .pane-head {
-  color: var(--fg);
-}
-
-.pane-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-/* Working directory, dimmed, next to the close button. When it doesn't fit
-   it is cut at the start, so the current folder stays readable. */
-.pane-dir {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 65%;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  direction: rtl;
-  color: var(--muted);
-}
-
-.pane-dir bdi {
-  direction: ltr;
-}
-
-/* No program title: the directory is the label, on the left. */
-.pane-head.no-title .pane-title {
-  display: none;
-}
-
-.pane-head.no-title .pane-dir {
-  flex: 1;
-  max-width: none;
-  text-align: left;
-  color: inherit;
-}
-
-.pane-close {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border: 0;
-  padding: 0;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: 11px;
-  border-radius: var(--r-s);
-  cursor: default;
-  opacity: 0;
-}
-
-.pane:hover .pane-close,
-.pane.focused .pane-close {
-  opacity: 1;
-}
-
-.pane-close:hover {
-  background: color-mix(in srgb, var(--fg) 10%, transparent);
-  color: var(--fg);
 }
 
 .pane-body {
@@ -392,11 +263,15 @@ body.dragging-column {
   transition: opacity 0.12s;
 }
 
-/* The focused pane is told apart by its background, set per pane from
-   main.ts since the terminal paints its own: it keeps the theme background
-   and the other panes step back (darker in dark themes, tinted in light). */
+/* Unfocused panes dim their content. The pane behind is the same theme
+   background, so only the text fades, not the background. */
 .multi .pane:not(.focused) .pane-term {
   opacity: var(--inactive);
+}
+
+/* See-through window: xterm paints its viewport solid (black by default). */
+body.see-through .xterm .xterm-viewport {
+  background-color: transparent !important;
 }
 
 .xterm {
@@ -453,9 +328,11 @@ body.dragging-column {
 
 /* ---- settings ---- */
 
-#settings {
+#settings,
+#help {
   position: absolute;
-  top: var(--tab-h);
+  /* Same gap below the bar's 1px line as from the right and bottom edges. */
+  top: calc(var(--tab-h) + 1px + var(--win-pad));
   right: var(--win-pad);
   bottom: var(--win-pad);
   width: 350px;
@@ -509,7 +386,8 @@ body.dragging-column {
   background: color-mix(in srgb, var(--fg) 50%, transparent) content-box;
 }
 
-#settings h3 {
+#settings h3,
+#help h3 {
   margin: 27px 0 12px;
   font-size: 0.82em;
   font-weight: 600;
@@ -662,4 +540,38 @@ input[type="color"]::-webkit-color-swatch {
 
 .settings-foot p {
   margin: 9px 0 0;
+}
+
+/* ---- help ---- */
+
+.help-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 30px;
+}
+
+.help-row kbd {
+  flex: none;
+  font: inherit;
+  font-size: 0.92em;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--r-s);
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+.help-note {
+  margin: 10px 0 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+/* Help lists only the current OS's keys. */
+body.mac .pc-only,
+body:not(.mac) .mac-only {
+  display: none;
 }

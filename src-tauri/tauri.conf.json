@@ -21,15 +21,16 @@
         "hiddenTitle": true,
         "trafficLightPosition": {
           "x": 14,
-          "y": 22
+          "y": 15
         },
-        "backgroundColor": "#101216"
+        "transparent": true
       }
     ],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost",
       "devCsp": null
-    }
+    },
+    "macOSPrivateApi": true
   },
   "bundle": {
     "active": true,

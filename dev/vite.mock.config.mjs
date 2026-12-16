@@ -23,8 +23,8 @@ const mock = `
         return id;
       }
       if (cmd === "pty_write") { say(args.id, args.data === "\\r" ? "\\r\\n\\x1b[35m❯\\x1b[0m " : args.data); return; }
-      if (cmd === "home_dir") return "/Users/me";
       if (cmd === "pty_cwd") return "/Users/me/projects/demo";
+      if (cmd === "plugin:path|resolve_directory") return "/Users/me";
       if (cmd === "plugin:window|is_fullscreen") return false;
       return null;
     },
