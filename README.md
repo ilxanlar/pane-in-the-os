@@ -3,6 +3,32 @@
 A small, fast terminal with tabs, split panes and a fully themeable UI.
 Tauri (Rust PTY backend) + xterm.js (WebGL renderer).
 
+## Install
+
+Download the installer for your system from the
+[latest release](https://github.com/ilxanlar/pane-in-the-os/releases/latest).
+The builds are not signed yet, so each system asks once before opening it:
+
+- **macOS** (Apple Silicon and Intel): open the `.dmg` and drag the app to
+  Applications. On first launch macOS says it cannot verify the app: open
+  System Settings → Privacy & Security and click **Open Anyway**. Or run
+  `xattr -dr com.apple.quarantine "/Applications/Pane in the OS.app"`.
+- **Windows**: run the `.msi` or `-setup.exe`. If SmartScreen warns, click
+  **More info** → **Run anyway**.
+- **Linux**: install the `.deb` (`sudo apt install ./pane-in-the-os_*.deb`) or
+  `.rpm`, or make the `.AppImage` executable (`chmod +x`) and run it.
+
+## Releasing
+
+Push a version tag to build every platform on GitHub Actions; the installers
+land on a draft release to review and publish:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+Bump `version` in `src-tauri/tauri.conf.json` (and `package.json`) first.
+
 ## Run
 
 ```sh
