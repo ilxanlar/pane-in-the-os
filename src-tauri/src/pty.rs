@@ -211,6 +211,44 @@ pub fn pty_kill(state: State<'_, PtyState>, id: u32) {
     }
 }
 
+/// Names of the programs running in the foreground of these sessions, other
+/// than the shell itself: what closing them would kill. Unix only; Windows
+/// reports nothing (shortcut: no foreground-process API there, add one if asked).
+#[tauri::command]
+pub fn pty_busy(state: State<'_, PtyState>, ids: Vec<u32>) -> Vec<String> {
+    let sessions = state.sessions.lock().unwrap();
+    let mut names = Vec::new();
+    for id in ids {
+        let Some(s) = sessions.get(&id) else { continue };
+        #[cfg(unix)]
+        if let (Some(fg), Some(shell)) = (s.master.process_group_leader(), s.pid) {
+            if fg > 0 && fg as u32 != shell {
+                names.push(name_of(fg as u32).unwrap_or_else(|| "a process".into()));
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = s;
+    }
+    names
+}
+
+#[cfg(target_os = "macos")]
+fn name_of(pid: u32) -> Option<String> {
+    let mut buf = [0u8; 256];
+    let n = unsafe { libc::proc_name(pid as libc::c_int, buf.as_mut_ptr() as *mut libc::c_void, buf.len() as u32) };
+    (n > 0).then(|| String::from_utf8_lossy(&buf[..n as usize]).into_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn name_of(pid: u32) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/comm")).ok().map(|s| s.trim().to_string())
+}
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
+fn name_of(_pid: u32) -> Option<String> {
+    None
+}
+
 /// Working directory of the shell behind a pane, so splits open where you are.
 #[tauri::command]
 pub fn pty_cwd(state: State<'_, PtyState>, id: u32) -> Option<String> {
@@ -248,4 +286,34 @@ fn cwd_of(pid: u32) -> Option<String> {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn cwd_of(_pid: u32) -> Option<String> {
     None
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// An idle shell owns its terminal; a running command takes it over.
+    #[test]
+    fn foreground_process_is_detected() {
+        let pair = native_pty_system().openpty(PtySize::default()).unwrap();
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        cmd.arg("-i");
+        let child = pair.slave.spawn_command(cmd).unwrap();
+        let shell = child.process_id().unwrap();
+        let mut writer = pair.master.take_writer().unwrap();
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        thread::spawn(move || {
+            let mut buf = [0u8; 1024];
+            while reader.read(&mut buf).map_or(false, |n| n > 0) {}
+        });
+        let wait = || thread::sleep(std::time::Duration::from_millis(500));
+        wait();
+        assert_eq!(pair.master.process_group_leader(), Some(shell as i32), "idle shell");
+        writer.write_all(b"sleep 5\n").unwrap();
+        wait();
+        let fg = pair.master.process_group_leader().unwrap();
+        assert_ne!(fg as u32, shell, "a command is running");
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        assert_eq!(name_of(fg as u32).as_deref(), Some("sleep"));
+    }
 }

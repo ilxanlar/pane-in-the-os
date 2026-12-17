@@ -57,6 +57,41 @@ fn themes_read() -> Result<Vec<(String, String)>, String> {
     Ok(themes)
 }
 
+/// Lets the user pick a theme `.json` file and copies it into the themes folder.
+/// The file is chosen in a native dialog here, so the page cannot name a path.
+/// Returns the theme's name, or None when the dialog was cancelled.
+#[tauri::command]
+async fn theme_import(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title("Import theme")
+        .add_filter("Theme", &["json"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    if fs::metadata(&path).map_err(|e| e.to_string())?.len() > 1024 * 1024 {
+        return Err("That file is too large to be a theme.".into());
+    }
+    let text = fs::read_to_string(&path).map_err(|_| "That file is not a text file.".to_string())?;
+    if !serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v.is_object()) {
+        return Err("That file is not a theme: it is not a JSON object.".into());
+    }
+    let name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or("The file has no name.")?;
+    let dir = config_file()?.with_file_name("themes");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Same name replaces the earlier copy, so re-importing updates a theme.
+    fs::write(dir.join(format!("{name}.json")), text).map_err(|e| e.to_string())?;
+    Ok(Some(name))
+}
+
 fn open_with_system(target: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut cmd = Command::new("open");
@@ -201,13 +236,27 @@ fn snapshot_mode() -> bool {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .on_menu_event(|app, event| {
+            use tauri::Manager;
+            if event.id() == "quit" {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.close();
+                }
+            }
+        })
         .manage(pty::PtyState::default())
         .setup(|app| {
             // A minimal menu: the default one binds Cmd+W to "close window",
             // which the app needs for "close pane".
             #[cfg(target_os = "macos")]
             {
-                use tauri::menu::{MenuBuilder, SubmenuBuilder};
+                use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+                // Quit closes the window instead of exiting outright, so the page
+                // can ask first when a program is still running.
+                let quit = MenuItemBuilder::with_id("quit", "Quit Pane in the OS")
+                    .accelerator("CmdOrCtrl+Q")
+                    .build(app)?;
                 let app_menu = SubmenuBuilder::new(app, "Pane in the OS")
                     .about(None)
                     .separator()
@@ -215,7 +264,7 @@ pub fn run() {
                     .hide_others()
                     .show_all()
                     .separator()
-                    .quit()
+                    .item(&quit)
                     .build()?;
                 let edit = SubmenuBuilder::new(app, "Edit").copy().paste().build()?;
                 let window = SubmenuBuilder::new(app, "Window")
@@ -239,11 +288,13 @@ pub fn run() {
             pty::pty_resize,
             pty::pty_kill,
             pty::pty_cwd,
+            pty::pty_busy,
             config_path,
             config_read,
             config_write,
             config_open,
             themes_read,
+            theme_import,
             open_url,
             snapshot_mode,
         ])

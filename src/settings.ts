@@ -7,6 +7,8 @@ export interface SettingsHost {
   colors: Colors;
   /** Applies and saves the config after an edit. */
   commit(): void;
+  /** Asks for a theme file, adds it and switches to it. */
+  importTheme(): Promise<void>;
 }
 
 type Field =
@@ -220,7 +222,12 @@ export function renderSettings(root: HTMLElement, host: SettingsHost, close: () 
         host.commit();
         renderSettings(root, host, close);
       };
-      body.append(reset);
+      const importBtn = document.createElement("button");
+      importBtn.className = "text-btn";
+      importBtn.textContent = "Import theme…";
+      importBtn.title = "Add a .json theme file (this app's format or a Windows Terminal / iTerm2-Color-Schemes scheme)";
+      importBtn.onclick = () => void host.importTheme();
+      body.append(reset, importBtn);
     }
   }
 

@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Effect, EffectState, getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { homeDir } from "@tauri-apps/api/path";
+import { ask, message } from "@tauri-apps/plugin-dialog";
 import { Config, DEFAULTS, loadConfig, loadThemeFiles, reloadIfChanged, resolveColors, saveConfig, windowAlpha } from "./config";
 import { Pane, PaneHost, SCROLLBAR_WIDTH } from "./pane";
 import { renderSettings } from "./settings";
@@ -155,6 +156,10 @@ class App implements PaneHost {
       document.body.classList.toggle("fullscreen", await win.isFullscreen().catch(() => false));
     void win.onResized(syncFullscreen);
     void syncFullscreen();
+    // The close button and Quit (lib.rs) both land here.
+    void win.onCloseRequested(async (e) => {
+      if (!(await this.okToClose(this.allPanes()))) e.preventDefault();
+    });
 
     // Files dragged onto the window are typed into the focused pane as paths.
     void getCurrentWebview()
@@ -212,6 +217,21 @@ class App implements PaneHost {
   commit() {
     this.applyConfig();
     saveConfig(this.config);
+  }
+
+  async importTheme() {
+    let name: string | null;
+    try {
+      name = await invoke<string | null>("theme_import");
+    } catch (e) {
+      await message(String(e), { title: "Could not import the theme", kind: "error" }).catch(() => {});
+      return;
+    }
+    if (!name) return;
+    await loadThemeFiles();
+    this.config.theme = name;
+    this.commit();
+    if (!this.settingsEl.hidden) this.showSettings();
   }
 
   private async reloadConfig() {
@@ -287,6 +307,28 @@ class App implements PaneHost {
     if (!this.current || this.tabs.length < 2) return;
     const i = (this.tabs.indexOf(this.current) + delta + this.tabs.length) % this.tabs.length;
     this.selectTab(this.tabs[i]);
+  }
+
+  /** True when nothing is running in these panes, or the user agrees to stop it. */
+  private async okToClose(panes: Pane[]): Promise<boolean> {
+    const ids = panes.flatMap((p) => (p.id === null ? [] : [p.id]));
+    const names = ids.length ? await invoke<string[]>("pty_busy", { ids }).catch(() => []) : [];
+    if (names.length === 0) return true;
+    const list = [...new Set(names)].join(", ");
+    return ask(`${list} ${names.length > 1 ? "are" : "is"} still running. Closing will stop ${names.length > 1 ? "them" : "it"}.`, {
+      title: "Close anyway?",
+      kind: "warning",
+      okLabel: "Close",
+      cancelLabel: "Cancel",
+    }).catch(() => true);
+  }
+
+  private async requestCloseTab(tab: Tab) {
+    if (await this.okToClose(panesOf(tab.root))) this.closeTab(tab);
+  }
+
+  private async requestClosePane(pane: Pane) {
+    if (await this.okToClose([pane])) this.closePane(pane);
   }
 
   private closeTab(tab: Tab) {
@@ -500,8 +542,8 @@ class App implements PaneHost {
     } else if (e.code === "KeyT") {
       this.newTab();
     } else if (e.code === "KeyW") {
-      if (shift && this.current) this.closeTab(this.current);
-      else if (pane) this.closePane(pane);
+      if (shift && this.current) void this.requestCloseTab(this.current);
+      else if (pane) void this.requestClosePane(pane);
     } else if (e.code === "KeyD") {
       void this.split(shift ? "column" : "row");
     } else if (e.code === "KeyE" && !isMac) {

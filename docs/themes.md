@@ -5,6 +5,13 @@ like by dropping theme files into a folder.
 
 ## Adding a theme
 
+The quickest way: open Settings (`⌘,` on macOS, `Ctrl+Shift+,` elsewhere),
+click **Import theme…** under Theme and pick a `.json` file. It is copied into
+the themes folder and selected. Importing a file with the same name again
+replaces the earlier copy.
+
+Or by hand:
+
 1. Create the themes folder next to your config file:
 
    ```sh
