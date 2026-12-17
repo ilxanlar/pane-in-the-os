@@ -283,6 +283,16 @@ body.see-through .xterm .xterm-viewport {
 
 /* ---- terminal scrollbar: a thin pill at the pane's edge ---- */
 
+/* xterm draws its own scrollbar (below). Hide the native one, which macOS shows
+   as a solid bar when "Show scroll bars" is Always or a mouse is connected. */
+.xterm .xterm-viewport {
+  scrollbar-width: none;
+}
+
+.xterm .xterm-viewport::-webkit-scrollbar {
+  display: none;
+}
+
 .pane .xterm .xterm-scrollable-element > .scrollbar.vertical {
   /* Move it out of the text column, to 2px from the pane border. */
   translate: max(0px, calc(var(--pad-x) - var(--sb) - 2px)) 0;
